@@ -132,62 +132,9 @@
       }
     });
 
-    // 6. Быстрый поиск / фильтрация пива на странице menu.html
-    initBeerSearch();
   }
 
-  function initBeerSearch() {
-    var beerGrid = document.getElementById('beer-grid');
-    if (!beerGrid) return;
 
-    var menuContent = document.querySelector('.menu__content');
-    if (!menuContent || document.getElementById('mobile-beer-search')) return;
-
-    // Вставляем компактную строку поиска над сеткой
-    var searchWrap = document.createElement('div');
-    searchWrap.className = 'mobile-beer-search-wrap';
-    searchWrap.id = 'mobile-beer-search-wrap';
-    searchWrap.innerHTML = 
-      '<div class="mobile-search-inner">' +
-        '<span class="mobile-search-icon">🔍</span>' +
-        '<input type="text" id="mobile-beer-search" placeholder="Поиск по названию, стилю или № крана..." aria-label="Поиск пива" />' +
-        '<button type="button" id="mobile-search-clear" class="mobile-search-clear" style="display:none;">✕</button>' +
-      '</div>';
-
-    var gridHeader = document.querySelector('.beer-grid-header');
-    if (gridHeader) {
-      menuContent.insertBefore(searchWrap, gridHeader);
-    } else {
-      menuContent.insertBefore(searchWrap, beerGrid);
-    }
-
-    var input = document.getElementById('mobile-beer-search');
-    var clearBtn = document.getElementById('mobile-search-clear');
-
-    if (input) {
-      input.addEventListener('input', function () {
-        var query = this.value.toLowerCase().trim();
-        clearBtn.style.display = query ? 'flex' : 'none';
-
-        var cards = beerGrid.querySelectorAll('.beer-card');
-        for (var i = 0; i < cards.length; i++) {
-          var card = cards[i];
-          var text = card.textContent.toLowerCase();
-          if (!query || text.indexOf(query) !== -1) {
-            card.style.display = '';
-          } else {
-            card.style.display = 'none';
-          }
-        }
-      });
-
-      clearBtn.addEventListener('click', function () {
-        input.value = '';
-        input.dispatchEvent(new Event('input'));
-        input.focus();
-      });
-    }
-  }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initMobileMenu);
