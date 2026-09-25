@@ -43,6 +43,26 @@ function serveStatic(req, res) {
 
   fs.readFile(filePath, function(err, data) {
     if (err) {
+      // Если файл не найден и у пути нет расширения — пробуем добавить .html
+      if (path.extname(urlPath) === '') {
+        const htmlPath = path.join(ROOT, urlPath + '.html');
+        if (!htmlPath.startsWith(ROOT)) {
+          res.writeHead(403); res.end('Forbidden'); return;
+        }
+        fs.readFile(htmlPath, function(err2, data2) {
+          if (err2) {
+            res.writeHead(404, { 'Content-Type': 'text/plain' });
+            res.end('Not found: ' + urlPath);
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600'
+          });
+          res.end(data2);
+        });
+        return;
+      }
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not found: ' + urlPath);
       return;
