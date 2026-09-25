@@ -2,4 +2,4 @@
 nixPkgs = ["nodejs_20"]
 
 [start]
-cmd = "npx --yes serve . -p 80"
+cmd = "node server.js"

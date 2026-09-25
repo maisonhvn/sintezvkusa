@@ -1,273 +1,168 @@
 // ══════════════════════════════════════════════════════════════
 //  db.js — Слой данных для Синтез Вкуса
-//  Использует Firebase Firestore для глобального хранения данных.
-//  Если Firebase недоступен — откатывается на localStorage (offline-режим).
+//  Читает данные из /taps.json (статический файл на сервере).
+//  Сохраняет через API /api/save (Node.js сервер).
+//  Если /api/save недоступен — откатывается на localStorage.
 // ══════════════════════════════════════════════════════════════
 
 (function(global) {
   'use strict';
 
-  // ── Ключи localStorage (fallback) ──
+  // ── Ключи localStorage (fallback / кеш) ──
   const LS_TAPS   = 'sv_taps';
   const LS_PHOTOS = 'sv_photos';
   const LS_BG     = 'sv_bg';
 
-  // ── Определяем, инициализирован ли Firebase ──
-  function isFirebaseReady() {
-    return typeof firebase !== 'undefined' &&
-           typeof firebase.firestore === 'function';
+  // ── В памяти: полный объект из taps.json ──
+  let _store = null;
+  let _loadPromise = null;
+
+  function loadStore() {
+    if (_loadPromise) return _loadPromise;
+    _loadPromise = fetch('/taps.json?_=' + Date.now())
+      .then(function(r) {
+        if (!r.ok) throw new Error('taps.json fetch error ' + r.status);
+        return r.json();
+      })
+      .then(function(data) {
+        _store = {
+          taps:     data.taps     || {},
+          photos:   data.photos   || {},
+          settings: data.settings || {}
+        };
+        // Обновить localStorage-кеш
+        try { localStorage.setItem(LS_TAPS,   JSON.stringify(_store.taps)); }   catch {}
+        try { localStorage.setItem(LS_PHOTOS, JSON.stringify(_store.photos)); } catch {}
+        try { localStorage.setItem(LS_BG,     JSON.stringify(_store.settings)); } catch {}
+        return _store;
+      })
+      .catch(function(e) {
+        console.warn('[db] taps.json недоступен, используем localStorage:', e);
+        // Fallback на localStorage
+        _store = {
+          taps:     {},
+          photos:   {},
+          settings: {}
+        };
+        try { _store.taps     = JSON.parse(localStorage.getItem(LS_TAPS))   || {}; } catch {}
+        try { _store.photos   = JSON.parse(localStorage.getItem(LS_PHOTOS)) || {}; } catch {}
+        try { _store.settings = JSON.parse(localStorage.getItem(LS_BG))     || {}; } catch {}
+        return _store;
+      });
+    return _loadPromise;
   }
 
-  function getDb() {
-    return isFirebaseReady() ? firebase.firestore() : null;
+  // ── Токен для /api/save (задаётся в admin.html через window.SV_ADMIN_TOKEN) ──
+  function getAdminToken() {
+    return (typeof window !== 'undefined' && window.SV_ADMIN_TOKEN) || 'sintezvkusa_secret';
   }
+
+  // ── Сохранить весь store на сервер через API ──
+  async function persistStore() {
+    // Всегда обновляем localStorage
+    try { localStorage.setItem(LS_TAPS,   JSON.stringify(_store.taps)); }   catch {}
+    try { localStorage.setItem(LS_PHOTOS, JSON.stringify(_store.photos)); } catch {}
+    try { localStorage.setItem(LS_BG,     JSON.stringify(_store.settings)); } catch {}
+
+    // Пробуем сохранить на сервер
+    try {
+      const resp = await fetch('/api/save', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': getAdminToken()
+        },
+        body: JSON.stringify(_store)
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    } catch(e) {
+      console.warn('[db] /api/save недоступен, данные сохранены только в localStorage:', e);
+      // Не бросаем — пусть сайт работает offline
+    }
+  }
+
+  // ── isFirebaseReady — оставлено для совместимости с admin.html ──
+  function isFirebaseReady() { return false; }
 
   // ════════════════════════════════════════════
   //  КРАНЫ — текстовые данные
   // ════════════════════════════════════════════
 
-  /**
-   * Загрузить данные всех 28 кранов.
-   * @returns {Promise<Object>} { 1: {name, style, ...}, 2: {...}, ... }
-   */
   async function loadTaps() {
-    const db = getDb();
-    if (!db) {
-      // fallback → localStorage
-      try { return JSON.parse(localStorage.getItem(LS_TAPS)) || {}; } catch { return {}; }
-    }
-    try {
-      const snap = await db.collection('taps').get();
-      const result = {};
-      snap.forEach(doc => {
-        result[doc.id] = doc.data();
-      });
-      return result;
-    } catch (e) {
-      console.warn('[db] Firestore read error, using localStorage:', e);
-      try { return JSON.parse(localStorage.getItem(LS_TAPS)) || {}; } catch { return {}; }
-    }
+    const store = await loadStore();
+    return store.taps || {};
   }
 
-  /**
-   * Загрузить данные одного крана.
-   * @param {number|string} n — номер крана (1..28)
-   */
   async function loadTap(n) {
-    const db = getDb();
-    if (!db) {
-      try {
-        const all = JSON.parse(localStorage.getItem(LS_TAPS)) || {};
-        return all[n] || {};
-      } catch { return {}; }
-    }
-    try {
-      const doc = await db.collection('taps').doc(String(n)).get();
-      return doc.exists ? doc.data() : {};
-    } catch (e) {
-      console.warn('[db] Firestore read error:', e);
-      try {
-        const all = JSON.parse(localStorage.getItem(LS_TAPS)) || {};
-        return all[n] || {};
-      } catch { return {}; }
-    }
+    const store = await loadStore();
+    return (store.taps && store.taps[n]) ? store.taps[n] : {};
   }
 
-  /**
-   * Сохранить данные крана.
-   * @param {number|string} n — номер крана
-   * @param {Object} data — объект с полями { name, style, desc, abv, ibu, og, color, price }
-   */
   async function saveTap(n, data) {
-    // Всегда сохраняем в localStorage как кеш
-    try {
-      const all = JSON.parse(localStorage.getItem(LS_TAPS)) || {};
-      all[n] = data;
-      localStorage.setItem(LS_TAPS, JSON.stringify(all));
-    } catch {}
-
-    const db = getDb();
-    if (!db) return;
-    try {
-      await db.collection('taps').doc(String(n)).set(data, { merge: true });
-    } catch (e) {
-      console.error('[db] Firestore write error:', e);
-      throw e;
-    }
+    await loadStore();
+    if (!_store.taps) _store.taps = {};
+    _store.taps[n] = data;
+    await persistStore();
   }
 
-  /**
-   * Удалить данные крана.
-   */
   async function deleteTap(n) {
-    try {
-      const all = JSON.parse(localStorage.getItem(LS_TAPS)) || {};
-      delete all[n];
-      localStorage.setItem(LS_TAPS, JSON.stringify(all));
-    } catch {}
-
-    const db = getDb();
-    if (!db) return;
-    try {
-      await db.collection('taps').doc(String(n)).delete();
-    } catch (e) {
-      console.error('[db] Firestore delete error:', e);
-    }
+    await loadStore();
+    if (_store.taps) delete _store.taps[n];
+    await persistStore();
   }
 
   // ════════════════════════════════════════════
   //  ФОТО кранов
   // ════════════════════════════════════════════
 
-  /**
-   * Загрузить все фото.
-   * @returns {Promise<Object>} { 1: "data:image/jpeg;base64,...", ... }
-   */
   async function loadPhotos() {
-    const db = getDb();
-    if (!db) {
-      try { return JSON.parse(localStorage.getItem(LS_PHOTOS)) || {}; } catch { return {}; }
-    }
-    try {
-      const snap = await db.collection('photos').get();
-      const result = {};
-      snap.forEach(doc => {
-        const d = doc.data();
-        if (d.dataUrl) result[doc.id] = d.dataUrl;
-      });
-      return result;
-    } catch (e) {
-      console.warn('[db] Photos read error:', e);
-      try { return JSON.parse(localStorage.getItem(LS_PHOTOS)) || {}; } catch { return {}; }
-    }
+    const store = await loadStore();
+    return store.photos || {};
   }
 
-  /**
-   * Загрузить фото одного крана.
-   */
   async function loadPhoto(n) {
-    const db = getDb();
-    if (!db) {
-      try {
-        const all = JSON.parse(localStorage.getItem(LS_PHOTOS)) || {};
-        return all[n] || null;
-      } catch { return null; }
-    }
-    try {
-      const doc = await db.collection('photos').doc(String(n)).get();
-      return doc.exists ? (doc.data().dataUrl || null) : null;
-    } catch (e) {
-      console.warn('[db] Photo read error:', e);
-      try {
-        const all = JSON.parse(localStorage.getItem(LS_PHOTOS)) || {};
-        return all[n] || null;
-      } catch { return null; }
-    }
+    const store = await loadStore();
+    return (store.photos && store.photos[n]) ? store.photos[n] : null;
   }
 
-  /**
-   * Сохранить фото крана (base64 dataUrl).
-   */
   async function savePhoto(n, dataUrl) {
-    // localStorage кеш
-    try {
-      const all = JSON.parse(localStorage.getItem(LS_PHOTOS)) || {};
-      all[n] = dataUrl;
-      localStorage.setItem(LS_PHOTOS, JSON.stringify(all));
-    } catch {}
-
-    const db = getDb();
-    if (!db) return;
-    try {
-      await db.collection('photos').doc(String(n)).set({ dataUrl });
-    } catch (e) {
-      console.error('[db] Photo save error:', e);
-      throw e;
-    }
+    await loadStore();
+    if (!_store.photos) _store.photos = {};
+    _store.photos[n] = dataUrl;
+    await persistStore();
   }
 
-  /**
-   * Удалить фото крана.
-   */
   async function deletePhoto(n) {
-    try {
-      const all = JSON.parse(localStorage.getItem(LS_PHOTOS)) || {};
-      delete all[n];
-      localStorage.setItem(LS_PHOTOS, JSON.stringify(all));
-    } catch {}
-
-    const db = getDb();
-    if (!db) return;
-    try {
-      await db.collection('photos').doc(String(n)).delete();
-    } catch (e) {
-      console.error('[db] Photo delete error:', e);
-    }
+    await loadStore();
+    if (_store.photos) delete _store.photos[n];
+    await persistStore();
   }
 
   // ════════════════════════════════════════════
-  //  ФОНЫ страниц (index / menu / taps)
+  //  ФОНЫ страниц
   // ════════════════════════════════════════════
 
-  /**
-   * Загрузить настройки фонов.
-   * @returns {Promise<Object>} { index: {...}, menu: {...}, taps: {...} }
-   */
   async function loadBgAll() {
-    const db = getDb();
-    if (!db) {
-      try { return JSON.parse(localStorage.getItem(LS_BG)) || {}; } catch { return {}; }
-    }
-    try {
-      const doc = await db.collection('settings').doc('backgrounds').get();
-      return doc.exists ? doc.data() : {};
-    } catch (e) {
-      console.warn('[db] BG read error:', e);
-      try { return JSON.parse(localStorage.getItem(LS_BG)) || {}; } catch { return {}; }
-    }
+    const store = await loadStore();
+    return store.settings || {};
   }
 
-  /**
-   * Сохранить все настройки фонов.
-   */
   async function saveBgAll(obj) {
-    try { localStorage.setItem(LS_BG, JSON.stringify(obj)); } catch {}
-
-    const db = getDb();
-    if (!db) return;
-    try {
-      await db.collection('settings').doc('backgrounds').set(obj);
-    } catch (e) {
-      console.error('[db] BG save error:', e);
-      throw e;
-    }
+    await loadStore();
+    _store.settings = obj;
+    await persistStore();
   }
 
   // ════════════════════════════════════════════
   //  Удалить ВСЕ данные
   // ════════════════════════════════════════════
+
   async function deleteAllData() {
-    localStorage.removeItem(LS_TAPS);
-    localStorage.removeItem(LS_PHOTOS);
-    localStorage.removeItem(LS_BG);
-
-    const db = getDb();
-    if (!db) return;
-
-    try {
-      const batch = db.batch();
-      // Удаляем все краны
-      const tapsSnap = await db.collection('taps').get();
-      tapsSnap.forEach(doc => batch.delete(doc.ref));
-      // Удаляем все фото
-      const photosSnap = await db.collection('photos').get();
-      photosSnap.forEach(doc => batch.delete(doc.ref));
-      // Удаляем фоны
-      batch.delete(db.collection('settings').doc('backgrounds'));
-      await batch.commit();
-    } catch (e) {
-      console.error('[db] Delete all error:', e);
-    }
+    await loadStore();
+    _store.taps     = {};
+    _store.photos   = {};
+    _store.settings = {};
+    await persistStore();
   }
 
   // ════════════════════════════════════════════

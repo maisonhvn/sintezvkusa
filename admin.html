@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
@@ -6,17 +6,7 @@
   <title>Редактор кранов — Синтез Вкуса</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500&display=swap" />
-  <!-- Firebase SDK -->
-  <script src="vendor/firebasejs/firebase-app-compat.js"></script>
-  <script src="vendor/firebasejs/firebase-firestore-compat.js"></script>
-  <script src="vendor/firebasejs/firebase-storage-compat.js"></script>
-  <script src="firebase-config.js"></script>
-  <script>
-    // Инициализация Firebase
-    if (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('ВСТАВЬТЕ')) {
-      firebase.initializeApp(FIREBASE_CONFIG);
-    }
-  </script>
+  <script>window.SV_ADMIN_TOKEN = 'sintezvkusa_secret';</script>
   <script src="db.js"></script>
   <script src="mobile-menu.js"></script>
   <style>
@@ -659,17 +649,17 @@
     for (let n = 1; n <= TAPS; n++) {
       if (_tapsCache[n] && _tapsCache[n].name) updateSidebarName(n, _tapsCache[n].name);
     }
-    showFirebaseStatus();
+    showServerStatus();
   }
 
-  function showFirebaseStatus() {
+  function showServerStatus() {
     const sub = document.querySelector('.topbar__sub');
     if (!sub) return;
-    if (SV_DB.isFirebaseReady()) {
-      sub.innerHTML = 'Синтез Вкуса — <span style="color:#52c87a">●</span> Firebase подключён';
-    } else {
-      sub.innerHTML = 'Синтез Вкуса — <span style="color:#e05252">●</span> Только localStorage (настройте firebase-config.js)';
-    }
+    fetch('/api/save', { method: 'OPTIONS' }).then(function() {
+      sub.innerHTML = 'Синтез Вкуса — <span style="color:#52c87a">●</span> Сервер подключён (JSON)';
+    }).catch(function() {
+      sub.innerHTML = 'Синтез Вкуса — <span style="color:#e8c832">●</span> Только localStorage (сервер недоступен)';
+    });
   }
 
   function getTapData(n)   { return _tapsCache[n] || {}; }
@@ -939,7 +929,7 @@
       setTimeout(function(){ st.classList.remove('show'); }, 2000);
       showToast('✓ Сохранено глобально');
     } catch(e) {
-      showToast('⚠ Ошибка сохранения — проверьте Firebase');
+      showToast('⚠ Ошибка сохранения — данные в localStorage');
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Сохранить кран ' + n; }
     }
