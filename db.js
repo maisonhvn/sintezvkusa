@@ -17,9 +17,24 @@
   let _store = null;
   let _loadPromise = null;
 
+  function fetchWithTimeout(url, timeoutMs) {
+    return new Promise(function(resolve, reject) {
+      var timer = setTimeout(function() {
+        reject(new Error('fetch timeout: ' + url));
+      }, timeoutMs);
+      fetch(url).then(function(r) {
+        clearTimeout(timer);
+        resolve(r);
+      }, function(e) {
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
+
   function loadStore() {
     if (_loadPromise) return _loadPromise;
-    _loadPromise = fetch('/taps.json?_=' + Date.now())
+    _loadPromise = fetchWithTimeout('/taps.json?_=' + Date.now(), 10000)
       .then(function(r) {
         if (!r.ok) throw new Error('taps.json fetch error ' + r.status);
         return r.json();
@@ -38,6 +53,7 @@
       })
       .catch(function(e) {
         console.warn('[db] taps.json недоступен, используем localStorage:', e);
+        _loadPromise = null; // сброс — следующий вызов попробует снова
         // Fallback на localStorage
         _store = {
           taps:     {},
@@ -64,16 +80,20 @@
     try { localStorage.setItem(LS_PHOTOS, JSON.stringify(_store.photos)); } catch {}
     try { localStorage.setItem(LS_BG,     JSON.stringify(_store.settings)); } catch {}
 
-    // Пробуем сохранить на сервер
+    // Пробуем сохранить на сервер (таймаут 30 с)
     try {
+      var ctrl = new AbortController();
+      var saveTimer = setTimeout(function() { ctrl.abort(); }, 30000);
       const resp = await fetch('/api/save', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Admin-Token': getAdminToken()
         },
-        body: JSON.stringify(_store)
+        body: JSON.stringify(_store),
+        signal: ctrl.signal
       });
+      clearTimeout(saveTimer);
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
     } catch(e) {
       console.warn('[db] /api/save недоступен, данные сохранены только в localStorage:', e);
