@@ -6,7 +6,6 @@
   <title>Редактор кранов — Синтез Вкуса</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500&display=swap" />
-  <script>window.SV_ADMIN_TOKEN = 'sintezvkusa_secret';</script>
   <script src="db.js"></script>
   <script src="mobile-menu.js"></script>
   <style>
@@ -655,10 +654,11 @@
   function showServerStatus() {
     const sub = document.querySelector('.topbar__sub');
     if (!sub) return;
-    fetch('/api/save', { method: 'OPTIONS' }).then(function() {
-      sub.innerHTML = 'Синтез Вкуса — <span style="color:#52c87a">●</span> Сервер подключён (JSON)';
+    fetch('/api/store', { cache: 'no-store' }).then(function(response) {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      sub.innerHTML = 'Синтез Вкуса — <span style="color:#52c87a">●</span> Netlify Blobs подключён';
     }).catch(function() {
-      sub.innerHTML = 'Синтез Вкуса — <span style="color:#e8c832">●</span> Только localStorage (сервер недоступен)';
+      sub.innerHTML = 'Синтез Вкуса — <span style="color:#e8c832">●</span> Серверное хранилище недоступно';
     });
   }
 
@@ -957,9 +957,7 @@
 
   // ── Login ──
   (function() {
-    var ADMIN_LOGIN    = 'sintezvkusa';
-    var ADMIN_PASSWORD = 'admin2024';
-    var SESSION_KEY    = 'sv_admin_auth';
+    var SESSION_KEY = 'sv_admin_auth_v2';
 
     function unlock() {
       var screen = document.getElementById('login-screen');
@@ -976,15 +974,39 @@
     var passIn   = document.getElementById('login-password');
     var errEl    = document.getElementById('login-error');
 
-    function tryLogin() {
-      if (userIn.value.trim() === ADMIN_LOGIN && passIn.value === ADMIN_PASSWORD) {
+    async function tryLogin() {
+      if (!userIn || !passIn || !loginBtn) return;
+      loginBtn.disabled = true;
+      errEl.textContent = '';
+      try {
+        const response = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: userIn.value.trim(), password: passIn.value })
+        });
+        const result = await response.json().catch(function() { return {}; });
+        if (!response.ok) throw new Error(result.error || 'Не удалось войти');
         sessionStorage.setItem(SESSION_KEY, '1');
         unlock();
-      } else {
-        errEl.textContent = 'Неверный логин или пароль';
+        try {
+          if (await SV_DB.hasLegacyLocalStore() && window.confirm(
+            'В этом браузере найдены данные кранов, сохранённые раньше только локально. Перенести их в общее хранилище Netlify? Это заменит текущее общее меню.'
+          )) {
+            await SV_DB.importLegacyLocalStore();
+            await initCache();
+            showToast('✓ Старые данные перенесены в Netlify');
+          }
+        } catch (error) {
+          console.error('[admin] Ошибка переноса старых локальных данных:', error);
+          showToast('⚠ Не удалось перенести старые данные');
+        }
+      } catch (error) {
+        errEl.textContent = error.message || 'Ошибка соединения с сервером';
         passIn.value = '';
         passIn.focus();
         setTimeout(function() { errEl.textContent = ''; }, 3000);
+      } finally {
+        loginBtn.disabled = false;
       }
     }
 
